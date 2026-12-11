@@ -1,0 +1,51 @@
+# ===== Python 缓存与编译产物 =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+
+# ===== 虚拟环境 =====
+.venv/
+venv/
+env/
+ENV/
+
+# ===== 运行时生成数据（评估任务的会话、报告、状态） =====
+data/
+
+# ===== 另一个独立项目，不在本仓库范围 =====
+AutoSec-Agent/
+
+# ===== 测试与工具缓存 =====
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ===== 本地配置与密钥（按人加密的密钥库、本地覆盖配置） =====
+*.local
+*.secret
+.env
+.env.*
+config/local*.json
+users.json
+
+# ===== 日志与临时文件 =====
+*.log
+*.tmp
+*.bak
+*.swp
+_diag*
+_vcookie*
+
+# ===== 工作日志（开发过程记录，非交付内容） =====
+.workbuddy/memory/
+
+# ===== 编辑器/系统文件 =====
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

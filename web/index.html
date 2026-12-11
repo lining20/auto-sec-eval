@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>自动化安全评估系统</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f172a'/%3E%3Ctext x='16' y='22' font-size='16' text-anchor='middle' fill='%23fff' font-family='sans-serif'%3ES%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div id="app" v-cloak>
+    <section v-if="!user" class="login-page">
+      <form class="login-card" @submit.prevent="login">
+        <div class="brand-mark">SEC</div>
+        <h1>自动化安全评估系统</h1>
+        <p class="muted">请使用个人账号登录，每个账号可配置自己的 DeepSeek API key</p>
+        <label>用户名<input v-model.trim="loginForm.username" autocomplete="username" required></label>
+        <label>密码<input v-model="loginForm.password" type="password" autocomplete="current-password" required></label>
+        <button class="primary" type="submit">登录</button>
+      </form>
+    </section>
+    <template v-else>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">SEC</span>
+        <span>自动化安全评估系统</span>
+      </div>
+      <nav class="nav">
+        <a href="#/overview" :class="{active: route.name === 'overview'}">项目概览</a>
+        <a :href="taskLink" :class="{active: route.name === 'workbench'}">评估工作台</a>
+        <a :href="reportLink" :class="{active: route.name === 'report'}">报告中心</a>
+        <a href="#/config" :class="{active: route.name === 'config'}">沙箱配置</a>
+      </nav>
+      <div class="role">
+        <span>{{ user.username }} · {{ roleLabel }}</span>
+        <button class="ghost" @click="openModelSettings">模型设置</button>
+        <button class="ghost" @click="logout">退出</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <div v-if="error" class="alert">{{ error }}</div>
+
+      <section v-if="route.name === 'overview'" class="page">
+        <div class="page-head">
+          <div>
+            <h1>项目概览大盘</h1>
+            <p class="muted">所有代码工程的安全评估状态与风险分布</p>
+          </div>
+          <button class="primary" @click="showNewProject = true">新建评估项目</button>
+        </div>
+        <div class="stats">
+          <div class="stat"><span>项目总数</span><strong>{{ projects.length }}</strong></div>
+          <div class="stat"><span>评估中</span><strong>{{ runningCount }}</strong></div>
+          <div class="stat"><span>已完成</span><strong>{{ completedCount }}</strong></div>
+          <div class="stat"><span>高危漏洞</span><strong class="danger">{{ totalHigh }}</strong></div>
+        </div>
+        <div class="cards">
+          <article class="project-card" v-for="project in projects" :key="project.id">
+            <div class="card-head">
+              <h3>{{ project.name }}</h3>
+              <span class="badge" :class="statusClass(project.status)">{{ statusText(project.status) }}</span>
+            </div>
+            <p class="muted">{{ project.tech_stack.language }} · {{ project.tech_stack.framework }}</p>
+            <p class="muted">{{ project.tech_stack.total_files }} 文件 / {{ project.tech_stack.total_loc }} 行</p>
+            <div class="counts">
+              <span class="sev critical">极高危 {{ project.counts.critical || 0 }}</span>
+              <span class="sev high">高危 {{ project.counts.high || 0 }}</span>
+              <span class="sev medium">中危 {{ project.counts.medium || 0 }}</span>
+              <span class="sev low">低危 {{ project.counts.low || 0 }}</span>
+            </div>
+            <div class="card-actions">
+              <button @click="goWorkbench(project.latest_task_id)">查看工作台</button>
+              <button v-if="project.latest_task_id" @click="goReport(project.latest_task_id)">安全报告</button>
+            </div>
+          </article>
+          <div v-if="!projects.length" class="empty">暂无项目，点击右上角创建第一个评估任务。</div>
+        </div>
+      </section>
+
+      <section v-else-if="route.name === 'workbench'" class="page">
+        <div class="page-head">
+          <div>
+            <h1>安全评估工作台</h1>
+            <p class="muted">任务 {{ route.id }} · {{ taskStatusText }}</p>
+          </div>
+          <div>
+            <button @click="startTask" v-if="task && task.status === 'created'">启动评估</button>
+            <button class="danger" @click="stopTask" v-if="isRunning">停止任务</button>
+          </div>
+        </div>
+
+        <div class="pipeline">
+          <div class="stage" v-for="stage in taskStages" :key="stage.name" :class="stageClass(stage.status)">
+            <span class="stage-name">{{ stageLabel[stage.name] }}</span>
+            <span class="stage-status">{{ stage.status }}</span>
+            <small v-if="stage.message">{{ stage.message }}</small>
+          </div>
+        </div>
+
+        <div class="workbench-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <h3>流水线与执行监控</h3>
+              <span class="muted">后端 {{ task ? task.sandbox_backend : '-' }}</span>
+            </div>
+            <div class="metrics">
+              <span>日志 {{ logs.length }} 条</span>
+              <span>漏洞 {{ findings.length }} 个</span>
+              <span>动态验证 {{ verifiedCount }} · 静态确认 {{ staticConfirmedCount }}</span>
+            </div>
+            <div class="terminal">
+              <div v-for="log in logs" :key="log.seq || log.ts + log.message" :class="'log-' + log.level">
+                <span class="log-time">[{{ formatTime(log.ts) }}]</span>
+                <span class="log-stage">{{ log.stage }}</span>
+                {{ log.message }}
+              </div>
+              <div v-if="!logs.length" class="muted">等待评估日志...</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h3>漏洞与攻击链路</h3>
+              <span class="muted">点击节点查看证据</span>
+            </div>
+            <div class="topology">
+              <svg viewBox="0 0 660 260" role="img" aria-label="攻击路径拓扑图">
+                <line v-for="(edge, index) in graph.edges" :key="'e' + index"
+                      :x1="edge.x1" :y1="edge.y1" :x2="edge.x2" :y2="edge.y2"
+                      class="edge" marker-end="url(#arrow)"></line>
+                <defs>
+                  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5"
+                          markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"></path>
+                  </marker>
+                </defs>
+                <g v-for="node in graph.nodes" :key="node.id" @click="selectNode(node)"
+                   class="topo-node" :class="'topo-' + node.kind" tabindex="0">
+                  <rect :x="node.x - 78" :y="node.y - 24" width="156" height="48" rx="8"></rect>
+                  <text :x="node.x" :y="node.y - 2" text-anchor="middle">{{ node.label }}</text>
+                  <text :x="node.x" :y="node.y + 14" text-anchor="middle" class="topo-sub">{{ node.kind }}</text>
+                </g>
+                <text v-if="!graph.nodes.length" x="330" y="130" text-anchor="middle" class="muted">尚未生成攻击路径</text>
+              </svg>
+            </div>
+            <div v-if="selectedPath" class="path-impact">{{ selectedPath.impact }}</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>漏洞详情与修复建议</h3>
+            <span class="muted">模板补丁需人工复核后采纳</span>
+          </div>
+          <div class="finding-list">
+            <div v-for="finding in findings" :key="finding.id" class="finding"
+                 :class="{selected: selectedFinding && selectedFinding.id === finding.id}"
+                 @click="selectedFinding = finding">
+              <div class="finding-head">
+                <strong>{{ finding.title }}</strong>
+                <span class="badge" :class="findingStatus(finding).cls">
+                  {{ findingStatus(finding).label }}
+                </span>
+              </div>
+              <div class="muted">{{ finding.file }}:{{ finding.line }} · {{ finding.severity }} · CVSS {{ finding.cvss }}</div>
+            </div>
+            <div v-if="!findings.length" class="muted">暂无漏洞数据。</div>
+          </div>
+          <div v-if="selectedFinding" class="finding-detail">
+            <h4>{{ selectedFinding.title }}</h4>
+            <p><b>污点路径：</b>{{ (selectedFinding.taint_path || []).join(' → ') }}</p>
+            <p><b>PoC 请求：</b><code>{{ selectedFinding.poc_request || '未执行' }}</code></p>
+            <p><b>PoC 响应：</b><code>{{ selectedFinding.poc_response || '无' }}</code></p>
+            <p><b>验证说明：</b>{{ selectedFinding.poc_detail || '未执行' }}</p>
+            <pre class="diff">{{ selectedFinding.patch_diff || '# 暂无补丁模板' }}</pre>
+            <button v-if="role === 'developer'" @click="copyPatch">一键复制补丁</button>
+          </div>
+        </div>
+      </section>
+
+      <section v-else-if="route.name === 'report'" class="page">
+        <div class="page-head">
+          <div>
+            <h1>安全报告中心</h1>
+            <p class="muted">结构化评估报告与多格式导出</p>
+          </div>
+          <div class="export-actions">
+            <button @click="exportReport('md')">导出 Markdown</button>
+            <button @click="exportReport('html')">导出 HTML</button>
+            <button class="primary" @click="exportReport('pdf')">导出 PDF</button>
+          </div>
+        </div>
+        <div class="panel report-panel" v-if="task">
+          <iframe :src="reportUrl" title="评估报告预览"></iframe>
+        </div>
+      </section>
+
+      <section v-else-if="route.name === 'config'" class="page">
+        <div class="page-head">
+          <div>
+            <h1>沙箱与环境配置</h1>
+            <p class="muted">云端 Docker 优先，连接失败自动回退本地进程沙箱</p>
+          </div>
+          <button class="primary" @click="saveSandboxConfig" v-if="role === 'admin'">保存配置</button>
+        </div>
+        <div class="panel form-panel">
+          <label>沙箱模式
+            <select v-model="sandboxConfig.mode">
+              <option value="docker">云端 Docker（优先）</option>
+              <option value="local">本地进程沙箱</option>
+            </select>
+          </label>
+          <label>Docker 地址（ssh://user@host 或 tcp://host:2376）
+            <input v-model="sandboxConfig.docker_base_url" placeholder="留空则使用本机 Docker">
+          </label>
+          <label>Redis 地址
+            <input v-model="sandboxConfig.redis_url">
+          </label>
+          <label>沙箱镜像
+            <input v-model="sandboxConfig.image">
+          </label>
+          <label>网络隔离策略
+            <input v-model="sandboxConfig.network_mode">
+          </label>
+          <label>命令超时（秒）
+            <input type="number" v-model.number="sandboxConfig.command_timeout_seconds">
+          </label>
+          <label>并发容器数
+            <input type="number" v-model.number="sandboxConfig.max_running_containers">
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" v-model="sandboxConfig.fallback_to_local">
+            Docker 不可用时回退本地沙箱
+          </label>
+          <p v-if="role !== 'admin'" class="muted">只有系统管理员可以修改配置。</p>
+        </div>
+      </section>
+    </main>
+
+    <div class="modal" v-if="showNewProject" @click.self="showNewProject = false">
+      <div class="modal-card">
+        <h3>新建评估项目</h3>
+        <label>项目名称<input v-model="newProject.name" placeholder="例如：电商后台安全评估"></label>
+        <label>源码类型
+          <select v-model="newProject.source_type">
+            <option value="builtin">内置靶场</option>
+            <option value="local">项目内本地目录</option>
+            <option value="zip">源码压缩包</option>
+            <option value="git">Git 地址</option>
+          </select>
+        </label>
+        <label v-if="newProject.source_type === 'builtin'">靶场工程
+          <select v-model="newProject.target_key">
+            <option v-for="item in targets" :key="item.key" :value="item.key">{{ item.name }} - {{ item.description }}</option>
+          </select>
+        </label>
+        <label v-else>路径或地址<input v-model="newProject.source_ref"></label>
+        <div class="modal-actions">
+          <button @click="showNewProject = false">取消</button>
+          <button class="primary" @click="createProject">创建并启动</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showModelSettings" class="modal" @click.self="showModelSettings = false">
+      <div class="modal-card">
+        <h2>我的模型设置（DeepSeek）</h2>
+        <p class="muted">API key 加密保存在服务端，仅自己可见；页面只回显掩码。</p>
+        <label>Base URL<input v-model.trim="llmForm.base_url" placeholder="https://api.deepseek.com/v1"></label>
+        <label>模型<input v-model.trim="llmForm.model" placeholder="deepseek-chat"></label>
+        <label>API key<input v-model.trim="llmForm.api_key" type="password" :placeholder="llmForm.has_key ? '已保存：' + llmForm.api_key + '（留空或保持不变）' : 'sk-...'"></label>
+        <label>温度<input v-model.number="llmForm.temperature" type="number" step="0.1" min="0" max="2"></label>
+        <label>最大 token<input v-model.number="llmForm.max_tokens" type="number" min="256" max="32000" step="256"></label>
+        <div class="modal-actions">
+          <button @click="showModelSettings = false">取消</button>
+          <button class="primary" @click="saveModelSettings">保存设置</button>
+        </div>
+      </div>
+    </div>
+    </template>
+  </div>
+
+  <script src="/js/vendor/vue.global.prod.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

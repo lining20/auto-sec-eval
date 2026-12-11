@@ -1,0 +1,54 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8765
+  },
+  "sandbox": {
+    "mode": "docker",
+    "docker_base_url": "",
+    "redis_url": "redis://127.0.0.1:6379/0",
+    "image": "dataagent-sandbox:latest",
+    "network_mode": "none",
+    "memory_limit": "2g",
+    "nano_cpus": 2000000000,
+    "pids_limit": 256,
+    "command_timeout_seconds": 60,
+    "max_running_containers": 8,
+    "max_file_bytes": 52428800,
+    "fallback_to_local": true
+  },
+  "scan": {
+    "max_files": 5000,
+    "max_loc": 200000
+  },
+  "auth": {
+    "enabled": true,
+    "session_ttl_seconds": 86400,
+    "cookie_name": "sec_eval_session",
+    "master_key_env": "SEC_EVAL_MASTER_KEY"
+  },
+  "llm": {
+    "mode": "deepagents",
+    "base_url": "https://api.deepseek.com/v1",
+    "model": "deepseek-chat",
+    "temperature": 0.1,
+    "max_tokens": 2048,
+    "timeout_seconds": 120,
+    "max_retries": 1,
+    "guard": {
+      "recursion_limit": 32,
+      "max_model_calls": 60,
+      "max_estimated_tokens": 1000000
+    },
+    "stages": {
+      "recon": true,
+      "code_audit": true,
+      "poc_verify": true,
+      "exploit_chain": true,
+      "report_gen": true
+    }
+  },
+  "demo": {
+    "default_role": "auditor"
+  }
+}
